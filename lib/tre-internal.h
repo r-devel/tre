@@ -32,6 +32,7 @@
 #define TRE_MAX_STACK	(1<<20)
 #define TRE_MAX_POS	(1<<20)
 #define TRE_MAX_TRANS	(1<<24)
+#define TRE_MAX_DEPTH	3
 
 #ifdef TRE_DEBUG
 #include <stdio.h>
@@ -235,11 +236,6 @@ typedef enum {
   TRE_PARAM_DEPTH	    = 8,
   TRE_PARAM_LAST	    = 9
 } tre_param_t;
-
-/* Largest TRE_PARAM_DEPTH the approximate matcher has room for.  Each
-   approximate bound in a pattern gets its own depth, so this is also
-   the most approximate bounds a pattern can have. */
-#define TRE_M_MAX_DEPTH 3
 
 /* Unset matching parameter */
 #define TRE_PARAM_UNSET -1

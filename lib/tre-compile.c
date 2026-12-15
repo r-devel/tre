@@ -1944,7 +1944,10 @@ tre_compile(regex_t *preg, const tre_char_t *regex, size_t n, int cflags)
 			   &tnfa->params_depth);
   if (errcode != REG_OK)
     ERROR_EXIT(errcode);
-  if (tnfa->params_depth > TRE_M_MAX_DEPTH)
+  /* Each approximate bound in the pattern has its own parameter depth,
+     and the approximate matcher has room for the costs of TRE_MAX_DEPTH
+     of them. */
+  if (tnfa->params_depth > TRE_MAX_DEPTH)
     ERROR_EXIT(REG_ESPACE);
 
   /* Add a dummy node for the final state.
