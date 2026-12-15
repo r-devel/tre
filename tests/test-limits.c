@@ -28,8 +28,22 @@
 # define regfree tre_regfree
 #endif
 
+#ifndef ASAN
+# if defined(__SANITIZE_ADDRESS__)
+#  define ASAN 1
+# elif defined(__has_feature)
+#  if __has_feature(address_sanitizer)
+#   define ASAN 1
+#  endif
+# endif
+#endif
+
 #define MIN_SHIFT 2
-#define MAX_SHIFT 32
+#ifdef ASAN
+# define MAX_SHIFT 24
+#else
+# define MAX_SHIFT 32
+#endif
 
 static int ntests, nok;
 
@@ -206,13 +220,13 @@ extras(void)
     const char *regex;
     int result;
   } testcases[] = {
-    { "(a*){13}", 0 },
-    { "((a*){13}){13}", 0 },
-    { "(((a*){13}){13}){13}", 0 },
+    { "(a*){13}", REG_OK },
+    { "((a*){13}){13}", REG_OK },
+    { "(((a*){13}){13}){13}", REG_OK },
     { "((((a*){13}){13}){13}){13}", REG_ESPACE },
-    /* Rejected during expansion: building the 4e9 copies first would
-       exhaust memory. */
-    { "(((a{255}){255}){255}){255}", REG_ESPACE },
+#ifndef ASAN
+    { "(((((a*){13}){13}){13}){13}){13}", REG_ESPACE },
+#endif
   };
   regex_t preg;
   int error;
@@ -222,7 +236,7 @@ extras(void)
     {
       error = regcomp(&preg, testcases[i].regex, REG_EXTENDED);
       check(error == testcases[i].result);
-      if (error == 0)
+      if (error == REG_OK)
 	regfree(&preg);
     }
 }

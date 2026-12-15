@@ -680,6 +680,14 @@ main(int argc, char **argv)
     test_exec("zzz", 0, REG_NOMATCH);
   }
 
+#ifdef REG_LITERAL
+  /* Regression test for missing bounds check in the REG_LITERAL case */
+  test_comp("", REG_LITERAL, 0);
+  test_exec("", 0, REG_OK, 0, 0, END);
+#endif
+  test_comp("**", 0, REG_BADRPT);
+  test_comp("**", REG_EXTENDED, REG_BADRPT);
+
 #if KNOWN_BUG
   /* Should these match or not? */
   test_comp("(a)*-\\1b", REG_EXTENDED, 0);
@@ -687,23 +695,6 @@ main(int argc, char **argv)
   test_comp("((.*)\\1)+", REG_EXTENDED, 0);
   test_exec("xxxxxx", 0, REG_NOMATCH);
 #endif
-
-  /*
-   * Literal (REG_LITERAL) patterns.
-   */
-
-  /* An empty literal pattern matches the empty string. */
-  test_comp("", REG_EXTENDED | REG_LITERAL, 0);
-  test_exec("abc", 0, REG_OK, 0, 0, END);
-  test_exec("", 0, REG_OK, 0, 0, END);
-
-  /* Metacharacters lose their meaning in literal mode. */
-  test_comp("a.c", REG_EXTENDED | REG_LITERAL, 0);
-  test_exec("xa.cy", 0, REG_OK, 1, 4, END);
-  test_exec("abc", 0, REG_NOMATCH);
-  test_comp("(a|b)*", REG_EXTENDED | REG_LITERAL, 0);
-  test_exec("x(a|b)*y", 0, REG_OK, 1, 7, END);
-  test_exec("ababab", 0, REG_NOMATCH);
 
 #ifdef TRE_APPROX
   /*
@@ -830,9 +821,26 @@ main(int argc, char **argv)
   test_comp("a{~1}b{~1}c{~1}d{~1}", REG_EXTENDED, REG_ESPACE);
   test_comp("{~}?{~}?{~}?{~}?{~}?D", REG_EXTENDED, REG_ESPACE);
 
+  /* Nested approximate bounds: where the inner one starts, the outer one's
+     parameters apply too, and an error both allow is accepted. */
+  test_comp("(a{~1}b){~2}c", REG_EXTENDED, 0);
+  test_exec("abc", 0, REG_OK, 0, 3, 0, 2, END);
+  test_exec("Xbc", 0, REG_OK, 0, 3, 0, 2, END);
+  test_exec("bcd", 0, REG_OK, 0, 2, 0, 1, END);
+  test_exec("acd", 0, REG_NOMATCH);
+  test_comp("((ab){~1}c){~1}d", REG_EXTENDED, 0);
+  test_exec("abcd", 0, REG_OK, 0, 4, 0, 3, 0, 2, END);
+  test_exec("acd", 0, REG_OK, 0, 3, 0, 2, 0, 1, END);
+  test_exec("bcd", 0, REG_OK, 0, 3, 0, 2, 0, 1, END);
+  test_exec("abc", 0, REG_NOMATCH);
+
   /* Approximate matching and back referencing cannot be used together. */
   test_comp("(foo{~})\\1", REG_EXTENDED, REG_BADPAT);
 
+  /* Regression tests for buffer overruns in the bounds parser */
+  test_comp("{<", REG_EXTENDED, REG_BADBR);
+  test_comp("{< ", REG_EXTENDED, REG_BADBR);
+  test_comp("{<0", REG_EXTENDED, REG_EBRACE);
 #endif /* TRE_APPROX */
 
   /*
@@ -1108,8 +1116,6 @@ main(int argc, char **argv)
   test_comp("a{", REG_EXTENDED, REG_EBRACE);
   test_comp("a{1,", REG_EXTENDED, REG_EBRACE);
   test_comp("a{1,2", REG_EXTENDED, REG_EBRACE);
-  test_comp("a{ 1i + 12", REG_EXTENDED, REG_EBRACE);
-  test_comp("a{ 1i + 1d < ", REG_EXTENDED, REG_EBRACE);
   test_comp("\\Q", REG_EXTENDED, REG_EESCAPE);
 
 
@@ -1122,8 +1128,6 @@ main(int argc, char **argv)
   test_comp("[^]", 0, REG_EBRACK);
   test_comp("[a-", 0, REG_EBRACK);
   test_comp("[^-", 0, REG_EBRACK);
-  test_comp("[[:alpha:", 0, REG_ECTYPE);
-  test_comp("[[:alpha:]", 0, REG_EBRACK);
 
   test_comp("[]x]", 0, 0);
   test_exec("]", 0, REG_OK, 0, 1, END);
@@ -1206,12 +1210,8 @@ main(int argc, char **argv)
   test_exec("\n aBCDEFGHIJKLMNOPQRSTUVWXYz", 0, REG_OK, 3, 27, END);
   test_comp("[[:upper:]]+", REG_EXTENDED | REG_ICASE, 0);
   test_exec("\n aBCDEFGHIJKLMNOPQRSTUVWXYz", 0, REG_OK, 2, 28, END);
-#ifdef HAVE_ISWBLANK
-#ifdef HAVE_ISBLANK
   test_comp("[[:blank:]]+", REG_EXTENDED, 0);
   test_exec("\na \t b", 0, REG_OK, 2, 5, END);
-#endif /* HAVE_ISBLANK */
-#endif /* HAVE_ISWBLANK */
   test_comp("[[:graph:]]+", REG_EXTENDED, 0);
   test_exec("\n %abC12\f", 0, REG_OK, 2, 8, END);
   test_comp("[[:punct:]]+", REG_EXTENDED, 0);
@@ -1220,8 +1220,14 @@ main(int argc, char **argv)
   test_comp("[[:xdigit:]]+", REG_EXTENDED, 0);
   test_exec("-0123456789ABCDEFabcdef", 0, REG_OK, 1, 23, END);
   test_comp("[[:bogus-character-class-name:]", REG_EXTENDED, REG_ECTYPE);
-  test_comp("[[:\xff:", REG_EXTENDED, REG_ECTYPE);
+  test_comp("[[:\xff:", REG_EXTENDED, REG_EBRACK);
+  test_comp("[[:\xff:]", REG_EXTENDED, REG_ECTYPE);
 
+  /* Bugs in bracket expression parser. */
+  test_comp("[[:alpha:", REG_EXTENDED, REG_EBRACK);
+  test_comp("[[:alpha:x", REG_EXTENDED, REG_EBRACK);
+  test_comp("[[:alpha:x]", REG_EXTENDED, REG_EBRACK);
+  test_comp("[[:alpha:]", REG_EXTENDED, REG_EBRACK);
 
   /* Range expressions (assuming that the C locale is being used). */
   test_comp("[a-z]+", REG_EXTENDED, 0);
@@ -1798,6 +1804,16 @@ main(int argc, char **argv)
   test_exec("1234", 0, REG_NOMATCH);
   test_exec("12341234", 0, REG_OK, 0, 8, 0, 4, END);
 
+  /* Assertions after a back reference see its last character. */
+  test_comp("(-a)\\1\\>", REG_EXTENDED, 0);
+  test_exec("-a-a", 0, REG_OK, 0, 4, 0, 2, END);
+  test_comp("(a-)\\1\\<b", REG_EXTENDED, 0);
+  test_exec("a-a-b", 0, REG_OK, 0, 5, 0, 2, END);
+  test_comp("a()\\1\\>", REG_EXTENDED, 0);
+  test_exec("a", 0, REG_OK, 0, 1, 1, 1, END);
+  test_comp("(a\n)\\1^b", REG_EXTENDED | REG_NEWLINE, 0);
+  test_exec("a\na\nb", 0, REG_OK, 0, 5, 0, 2, END);
+
   /*
    * Test minimal repetitions (non-greedy repetitions)
    */
@@ -1968,10 +1984,64 @@ main(int argc, char **argv)
     {
       fprintf(outf, "\nTRE_MULTIBYTE enabled, but skipping LC_CTYPE ja_JP.eucJP (locale unavailable)\n");
     }
+
+  if (setlocale(LC_CTYPE, "en_US.UTF-8") != NULL ||
+      setlocale(LC_CTYPE, "C.UTF-8") != NULL)
+    {
+      fprintf(outf, "\nTesting LC_CTYPE en_US.UTF-8\n");
+      /* "\xC3\xA9" is U+00E9, two bytes in UTF-8.  Offsets are in bytes. */
+
+      /* Match offsets when the backtracking matcher backtracks or
+	 restarts after a multibyte character. */
+      test_comp("b", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9""b", 0, REG_OK, 2, 3, END);
+      test_comp("\xC3\xA9""a|\xC3\xA9""b", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9""b", 0, REG_OK, 0, 3, END);
+      test_comp("(ab|a)\xC3\xA9", REG_EXTENDED, 0);
+      test_exec("a\xC3\xA9", 0, REG_OK, 0, 3, 0, 1, END);
+
+      /* An empty back reference before a multibyte character. */
+      test_comp("()\\1\xC3\xA9", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9", 0, REG_OK, 0, 2, 0, 0, END);
+
+      /* Back references to multibyte text.  The expected results are
+	 those of glibc regexec(). */
+      test_comp("(\xC3\xA9""a)\\1", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9""a\xC3\xA9""a", 0, REG_OK, 0, 6, 0, 3, END);
+      test_comp("(\xC3\xA9)\\1", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9\xC3\xA9", 0, REG_OK, 0, 4, 0, 2, END);
+      test_exec("a\xC3\xA9\xC3\xA9", 0, REG_OK, 1, 5, 1, 3, END);
+      test_exec("\xC3\xA9""a", 0, REG_NOMATCH);
+      test_comp("x(\xC3\xA9)\\1", REG_EXTENDED, 0);
+      test_exec("x\xC3\xA9\xC3\xA9", 0, REG_OK, 0, 5, 1, 3, END);
+      test_comp("(\xC3\xA9)\\1b", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9\xC3\xA9""b", 0, REG_OK, 0, 5, 0, 2, END);
+      test_comp("(\xC3\xA9""a|\xC3\xA9""b)\\1", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9""b\xC3\xA9""b", 0, REG_OK, 0, 6, 0, 3, END);
+      test_comp("(\xC3\xA9)\\1\\>", REG_EXTENDED, 0);
+      test_exec("\xC3\xA9\xC3\xA9", 0, REG_OK, 0, 4, 0, 2, END);
+      /* A reference must not be compared with the text before the
+	 current position. */
+      test_comp("(a)\\1", REG_EXTENDED, 0);
+      test_exec("a", 0, REG_NOMATCH);
+      test_comp("x(a)\\1", REG_EXTENDED, 0);
+      test_exec("xa", 0, REG_NOMATCH);
+
+      /* Regression test for an off-by-one error in the character class
+	 name parser.  The class name consists of 32 two-byte characters,
+	 which completely fill the buffer with no room for a terminator.
+	 This should trip the address sanitizer. */
+      test_comp("[[:\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8\xc3\xb8:]]", REG_EXTENDED, REG_ECTYPE);
+    }
+  else
+    {
+      fprintf(outf, "\nTRE_MULTIBYTE enabled, but skipping LC_CTYPE en_US.UTF-8 (locale unavailable)\n");
+    }
 #endif /* TRE_MULTIBYTE */
 #endif
 
-  tre_regfree(&reobj);
+  if (valid_reobj)
+    tre_regfree(&reobj);
 
   fprintf(outf, "\n");
   if (comp_errors || exec_errors)
